@@ -1,0 +1,78 @@
+name: Chess daily publishing
+
+run-name: Chess ${{ inputs.operation }} ${{ inputs.run_key }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Publishing step
+        type: choice
+        options:
+          - authorize
+          - publish
+        required: true
+      run_key:
+        description: Unique request identifier
+        type: string
+        required: true
+      episode:
+        description: Dated episode slug
+        type: string
+        required: true
+      upload_public_key:
+        description: One-time public encryption key
+        type: string
+      media:
+        description: Cloudinary media links and publication metadata
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chess-episode-${{ inputs.episode }}
+  cancel-in-progress: false
+
+jobs:
+  distribute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Authorize Cloudinary upload
+        if: inputs.operation == 'authorize'
+        env:
+          CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+          CHESS_EPISODE: ${{ inputs.episode }}
+          CHESS_UPLOAD_PUBLIC_KEY: ${{ inputs.upload_public_key }}
+        run: python3 -u tools/authorize_upload.py
+      - name: Store encrypted upload ticket
+        if: inputs.operation == 'authorize'
+        uses: actions/upload-artifact@v4
+        with:
+          name: upload-ticket
+          path: upload-ticket.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Publish the verified episode
+        if: inputs.operation == 'publish'
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+          CHESS_ACCOUNT_EMAIL: ${{ secrets.CHESS_ACCOUNT_EMAIL }}
+          META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+          PINTEREST_BOARD_ID: ${{ vars.PINTEREST_BOARD_ID }}
+          CHESS_EPISODE: ${{ inputs.episode }}
+          CHESS_MEDIA: ${{ inputs.media }}
+        run: python3 -u tools/publish_episode.py
+      - name: Store the per-channel result
+        if: always() && inputs.operation == 'publish'
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish-result
+          path: publish-result.json
+          retention-days: 30
+          if-no-files-found: error

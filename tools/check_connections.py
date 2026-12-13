@@ -12,8 +12,8 @@ BUFFER = "https://api.buffer.com"
 GRAPH = "https://graph.facebook.com/v27.0"
 
 
-def request_json(url, *, token=None, data=None, authorization=None):
-    headers = {"Accept": "application/json"}
+def request_json(url, *, token=None, data=None, form=None, authorization=None, headers=None, method=None):
+    headers = {"Accept": "application/json", **(headers or {})}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     elif authorization:
@@ -21,8 +21,11 @@ def request_json(url, *, token=None, data=None, authorization=None):
     if data is not None:
         data = json.dumps(data).encode("utf-8")
         headers["Content-Type"] = "application/json"
+    elif form is not None:
+        data = urlencode(form).encode("utf-8")
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
     try:
-        with urlopen(Request(url, headers=headers, data=data), timeout=35) as response:
+        with urlopen(Request(url, headers=headers, data=data, method=method), timeout=45) as response:
             return json.load(response)
     except HTTPError as error:
         raise RuntimeError(f"HTTP {error.code}") from None
@@ -30,8 +33,11 @@ def request_json(url, *, token=None, data=None, authorization=None):
         raise RuntimeError("Connection or response error") from None
 
 
-def graphql(query, token):
-    result = request_json(BUFFER, token=token, data={"query": query})
+def graphql(query, token, variables=None):
+    payload = {"query": query}
+    if variables is not None:
+        payload["variables"] = variables
+    result = request_json(BUFFER, token=token, data=payload)
     if result.get("errors") or not isinstance(result.get("data"), dict):
         raise RuntimeError("Buffer rejected the GraphQL query or its scope")
     return result["data"]
@@ -50,7 +56,12 @@ def cloudinary_credentials():
     if (value.scheme != "cloudinary" or not value.username or not value.password
             or not re.fullmatch(r"[a-zA-Z0-9_-]+", value.hostname or "")):
         raise RuntimeError("CLOUDINARY_URL has an invalid Cloudinary credential structure")
-    return value.hostname, unquote(value.username), unquote(value.password)
+    key, secret = unquote(value.username), unquote(value.password)
+    if any(re.search(r"[<>*]|your[_ -]?api|placeholder", field, re.I) for field in (key, secret)):
+        raise RuntimeError("CLOUDINARY_URL contains a placeholder or masked value from the Cloudinary panel")
+    if not re.fullmatch(r"\d{8,30}", key):
+        raise RuntimeError("CLOUDINARY_URL does not contain the numeric API Key before the colon")
+    return value.hostname, key, secret
 
 
 def check_cloudinary():
@@ -76,7 +87,7 @@ def check_buffer():
     for organization in account["organizations"]:
         if not re.fullmatch(r"[a-fA-F0-9]{24}", organization["id"]):
             raise RuntimeError("Buffer returned an unexpected organization identifier")
-        query = "{ channels(input: { organizationId: " + json.dumps(organization["id"]) + " }) { service isQueuePaused } }"
+        query = "{ channels(input: { organizationId: " + json.dumps(organization["id"]) + " }) { id service isQueuePaused } }"
         channels.extend(graphql(query, token).get("channels") or [])
     counts = {
         service: {
@@ -86,6 +97,19 @@ def check_buffer():
         }
         for service in ("tiktok", "youtube", "pinterest")
     }
+    pinterest = [row for row in channels if str(row["service"]).lower() == "pinterest"]
+    if len(pinterest) == 1:
+        query = ("{ channel(input:{id:" + json.dumps(pinterest[0]["id"]) + "}) "
+                 "{ metadata { ... on PinterestMetadata { boards { serviceId name } } } } }")
+        try:
+            boards = graphql(query, token)["channel"]["metadata"]["boards"] or []
+            counts["pinterest"]["board_count"] = len(boards)
+            counts["pinterest"]["chess_board_count"] = sum(
+                "chess" in row["name"].casefold() or "satranç" in row["name"].casefold()
+                for row in boards
+            )
+        except (RuntimeError, TypeError, KeyError):
+            counts["pinterest"]["board_status"] = "unverified"
     return {"authenticated": True, "account_matches": email_matches, "channels": counts}
 
 
