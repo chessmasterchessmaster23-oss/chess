@@ -170,6 +170,8 @@ def publish(manifest, targets):
                  else {"episode": episode, "hashes": hashes_by_file, "urls": {}, "channels": {}})
         if state["episode"] != episode or state["hashes"] != hashes_by_file:
             raise RuntimeError("Delivery already started for a different version of this episode.")
+        if not state_file.exists():
+            atomic_json(state_file, state)
         if "dispatch" in state:
             return finish_dispatch(state, state_file)
         wanted = [service for service in targets if state["channels"].get(service, {}).get("status") not in NON_REPEAT]
