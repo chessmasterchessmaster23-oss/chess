@@ -119,12 +119,24 @@ def check_meta():
         return {"status": "missing", "secret": "META_PAGE_ACCESS_TOKEN"}
     page = request_json(f"{GRAPH}/me?{urlencode({'fields': 'id,instagram_business_account{id}'})}",
                         token=token)
-    return {"page_authenticated": bool(page.get("id")),
-            "professional_instagram_linked": bool((page.get("instagram_business_account") or {}).get("id"))}
+    instagram_id = (page.get("instagram_business_account") or {}).get("id")
+    report = {"page_authenticated": bool(page.get("id")),
+              "professional_instagram_linked": bool(instagram_id)}
+    if instagram_id and re.fullmatch(r"\d+", str(instagram_id)):
+        try:
+            quota = request_json(f"{GRAPH}/{instagram_id}/content_publishing_limit", token=token)
+            report["instagram_publishing_limit_readable"] = isinstance(quota.get("data"), list)
+        except RuntimeError as error:
+            report["instagram_publishing_limit_readable"] = False
+            report["instagram_publishing_limit_status"] = str(error)
+    return report
 
 
 def main():
     checks = {"buffer": check_buffer, "cloudinary": check_cloudinary, "meta": check_meta}
+    meta_only = os.environ.get("CHESS_CHECK_PROVIDER") == "meta"
+    if meta_only:
+        checks = {"meta": check_meta}
     report = {}
     for name, check in checks.items():
         try:
@@ -137,7 +149,11 @@ def main():
     if "GITHUB_STEP_SUMMARY" in os.environ:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write("## Publishing connection check\n\n" + f"\x60\x60\x60json\n{json.dumps(report, indent=2)}\n\x60\x60\x60\n")
-    if any(report[key].get("status") in ("failed", "missing") for key in ("buffer", "cloudinary")):
+    if meta_only:
+        meta = report["meta"]
+        if not (meta.get("page_authenticated") and meta.get("professional_instagram_linked")):
+            raise SystemExit(1)
+    elif any(report[key].get("status") in ("failed", "missing") for key in ("buffer", "cloudinary")):
         raise SystemExit(1)
 
 

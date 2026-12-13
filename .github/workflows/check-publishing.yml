@@ -2,6 +2,14 @@ name: Check chess publishing connections
 
 on:
   workflow_dispatch:
+    inputs:
+      provider:
+        description: Connection to check
+        type: choice
+        options:
+          - all
+          - meta
+        default: all
 
 permissions:
   contents: read
@@ -20,4 +28,5 @@ jobs:
           CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
           CHESS_ACCOUNT_EMAIL: ${{ secrets.CHESS_ACCOUNT_EMAIL }}
           META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+          CHESS_CHECK_PROVIDER: ${{ inputs.provider }}
         run: python3 -u tools/check_connections.py
