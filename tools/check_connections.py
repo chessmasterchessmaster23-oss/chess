@@ -38,7 +38,15 @@ def graphql(query, token):
 
 
 def cloudinary_credentials():
-    value = urlsplit(os.environ["CLOUDINARY_URL"].strip())
+    entry = os.environ.get("CLOUDINARY_URL", "").strip()
+    if not entry:
+        raise KeyError("CLOUDINARY_URL")
+    entry = re.sub(r"^(?:export\s+)?CLOUDINARY_URL\s*=\s*", "", entry).strip()
+    entry = entry.strip("\"`'").strip()
+    try:
+        value = urlsplit(entry)
+    except ValueError:
+        raise RuntimeError("CLOUDINARY_URL has an invalid Cloudinary credential structure") from None
     if (value.scheme != "cloudinary" or not value.username or not value.password
             or not re.fullmatch(r"[a-zA-Z0-9_-]+", value.hostname or "")):
         raise RuntimeError("CLOUDINARY_URL has an invalid Cloudinary credential structure")
