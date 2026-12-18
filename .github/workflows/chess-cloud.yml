@@ -1,0 +1,75 @@
+name: Chess cloud delivery
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/chess-cloud.yml'
+      - 'tools/cloud_*.py'
+      - 'inbox/**.json'
+  schedule:
+    # Start before 19:00 Istanbul. A second, independent start covers a delayed first run.
+    - cron: '37,52 15 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'chessmasterchessmaster23-oss/chess' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise local safeguards without posting
+        run: |
+          /usr/bin/python3 -c 'import cryptography'
+          /usr/bin/python3 -B -m unittest discover -s tools -p 'test_cloud*.py'
+      - name: Check publishing connections and destination identities
+        env:
+          CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+          CHESS_ACCOUNT_EMAIL: ${{ secrets.CHESS_ACCOUNT_EMAIL }}
+          PINTEREST_BOARD_ID: ${{ vars.PINTEREST_BOARD_ID }}
+        run: /usr/bin/python3 -B tools/cloud_check.py
+
+  intake:
+    needs: verify
+    if: github.event_name == 'push' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Process a one-time request or validate an encrypted daily record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+        run: /usr/bin/python3 -B tools/cloud_queue.py intake
+
+  release:
+    needs: verify
+    if: github.event_name == 'schedule' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 34
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Guard the date and claim each destination before posting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          CHESS_ACCOUNT_EMAIL: ${{ secrets.CHESS_ACCOUNT_EMAIL }}
+          META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+          PINTEREST_BOARD_ID: ${{ vars.PINTEREST_BOARD_ID }}
+        run: /usr/bin/python3 -B tools/cloud_queue.py release
