@@ -273,7 +273,16 @@ def release():
 
 
 def confirm(k, dest, info, media, day):
-    rows = check.inventory(k, dest, day)
+    rows = []
+    if k in CHANNELS[:3] and info.get('id'):
+        try:
+            item = check.buffer_post(dest, info['id'])
+            if item:
+                rows.append(item)
+        except Exception:
+            pass
+    if not rows:
+        rows = check.inventory(k, dest, day)
     for row in rows:
         if not on_day(row, day):
             continue

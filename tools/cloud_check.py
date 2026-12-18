@@ -122,14 +122,35 @@ def stamp(value):
 def buffer_posts(dest, day):
     org, channel = dest
     start, end = day_bounds(day)
-    query = ('{posts(first:50,input:{organizationId:' + json.dumps(org) +
-             ',filter:{channelIds:[' + json.dumps(channel) + '],status:[scheduled,sending,sent,error,needs_approval],'
-             'startDate:"' + stamp(start) + '",endDate:"' + stamp(end) +
-             '"}}){edges{node{id channelId dueAt sentAt status text externalLink}} pageInfo{hasNextPage}}}')
-    page = graphql(query, os.environ['BUFFER_API_KEY'])['posts']
-    if page['pageInfo']['hasNextPage']:
-        raise ValueError('more posts')
-    return [e['node'] for e in page['edges'] if e['node']['channelId'] == channel]
+    fields = 'id channelId dueAt sentAt status text externalLink'
+    def selection(alias, criteria):
+        return (alias + ':posts(first:50,input:{organizationId:' + json.dumps(org) +
+                ',filter:{channelIds:[' + json.dumps(channel) + '],' + criteria +
+                '}}){edges{node{' + fields + '}} pageInfo{hasNextPage}}')
+    # Inspect the full pending queue separately from the time-filtered history.
+    query = ('{' + selection('pending', 'status:[scheduled,sending,needs_approval]') +
+             selection('history', 'status:[sent,error],startDate:"' + stamp(start) +
+                       '",endDate:"' + stamp(end) + '"') + '}')
+    data = graphql(query, os.environ['BUFFER_API_KEY'])
+    items = {}
+    for key in ('pending', 'history'):
+        page = data[key]
+        if page['pageInfo']['hasNextPage']:
+            raise ValueError('more posts')
+        for edge in page['edges']:
+            row = edge['node']
+            if row['channelId'] == channel:
+                items[row['id']] = row
+    return list(items.values())
+
+
+def buffer_post(dest, identifier):
+    data = graphql('{post(input:{id:' + json.dumps(identifier) +
+                   '}){id channelId dueAt sentAt status text externalLink}}', os.environ['BUFFER_API_KEY'])
+    item = data.get('post')
+    if item and item['id'] == identifier and item['channelId'] == dest[1]:
+        return item
+    return None
 
 
 def meta_posts(service, target, day):
@@ -155,6 +176,7 @@ def inventory(k, dest, day):
 
 def probe():
     targets, report = identities()
+    report['day'] = str(datetime.now(TR).date())
     try:
         report['cloudinary'] = 'ok' if check_cloudinary()['authenticated'] else 'unavailable'
     except Exception:
@@ -164,6 +186,11 @@ def probe():
             rows = inventory(k, dest, datetime.now(TR).date())
             report[k + '_read'] = 'ok'
             report[k + '_existing'] = bool(rows)
+            if k in CHANNELS[:3] and rows:
+                try:
+                    report[k + '_post_lookup'] = bool(buffer_post(dest, rows[0]['id']))
+                except Exception:
+                    report[k + '_post_lookup'] = False
         except Exception as err:
             report[k + '_read'] = type(err).__name__
     message = json.dumps(report, sort_keys=True)

@@ -38,6 +38,7 @@ class Workflows(unittest.TestCase):
         self.mock(p, 'reserve_video')
         self.mock(p.check, 'identities', return_value=(DEST, {}))
         self.items = self.mock(p.check, 'inventory', return_value=[])
+        self.mock(p.check, 'buffer_post', return_value=None)
         self.mock(p.check, 'board', return_value='expected-board')
         self.asset = self.mock(p.post, 'buffer_asset', return_value='asset')
         self.meta = self.mock(p.post, 'meta_request', return_value={'id': 'container'})
