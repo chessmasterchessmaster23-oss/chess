@@ -142,6 +142,9 @@ def intake(probe):
     ctx = context(day, probe)
     if open_result(ctx, 'accepted'):
         print('Existing receipt verified.')
+        if not probe and not open_result(ctx, 'prepared'):
+            from cloud_release import prepare
+            prepare(day, ctx)
         return
     obj = read_ready(ctx)
     if obj is not None:
@@ -152,6 +155,9 @@ def intake(probe):
         store_result(ctx, 'accepted', {'status': 'probe_ok' if probe else 'accepted',
                                        'hashes': obj.get('hashes', {}), 'day': str(day)})
         print('Non-publishing round trip confirmed.' if probe else 'Verified both files and sealed record.')
+        if not probe:
+            from cloud_release import prepare
+            prepare(day, ctx)
         return
     path = ctx['root'] + 'ticket.json'
     _, previous = entry(path)
@@ -171,8 +177,10 @@ def main():
             'wrong repository or branch')
     mode = sys.argv[1]
     event = os.environ['GITHUB_EVENT_NAME']
-    if mode in ('intake', 'probe') and event in ('push', 'workflow_dispatch'):
+    if mode == 'probe' and event in ('push', 'workflow_dispatch'):
         intake(True)
+    elif event == 'schedule' and (now().date() < FIRST or os.environ['GITHUB_RUN_ATTEMPT'] != '1'):
+        print('Excluded date or repeated run.')
     elif mode == 'intake' and event == 'schedule':
         intake(False)
     elif mode == 'release' and event == 'schedule':

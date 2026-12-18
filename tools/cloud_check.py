@@ -125,7 +125,7 @@ def buffer_posts(dest, day):
     query = ('{posts(first:50,input:{organizationId:' + json.dumps(org) +
              ',filter:{channelIds:[' + json.dumps(channel) + '],status:[scheduled,sending,sent,error,needs_approval],'
              'startDate:"' + stamp(start) + '",endDate:"' + stamp(end) +
-             '"}}){edges{node{id channelId dueAt sentAt status text}} pageInfo{hasNextPage}}}')
+             '"}}){edges{node{id channelId dueAt sentAt status text externalLink}} pageInfo{hasNextPage}}}')
     page = graphql(query, os.environ['BUFFER_API_KEY'])['posts']
     if page['pageInfo']['hasNextPage']:
         raise ValueError('more posts')
@@ -161,8 +161,9 @@ def probe():
         report['cloudinary'] = 'unavailable'
     for k, dest in targets.items():
         try:
-            inventory(k, dest, datetime.now(TR).date())
+            rows = inventory(k, dest, datetime.now(TR).date())
             report[k + '_read'] = 'ok'
+            report[k + '_existing'] = bool(rows)
         except Exception as err:
             report[k + '_read'] = type(err).__name__
     message = json.dumps(report, sort_keys=True)
