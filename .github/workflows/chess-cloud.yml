@@ -6,10 +6,13 @@ on:
     paths:
       - '.github/workflows/chess-cloud.yml'
       - 'tools/cloud_*.py'
-      - 'inbox/**.json'
+      - 'tools/test_cloud*.py'
   schedule:
-    # Start before 19:00 Istanbul. A second, independent start covers a delayed first run.
-    - cron: '37,52 15 * * *'
+    # Istanbul = UTC+3. Workstation produces locally, hosted jobs own all social writes.
+    - cron: '13,43 0-14 * * *'
+    - cron: '13 15 * * *'
+    - cron: '8,36,51 15 * * *'
+    - cron: '9,38 16 * * *'
 
 permissions:
   contents: read
@@ -27,7 +30,18 @@ jobs:
         run: |
           /usr/bin/python3 -c 'import cryptography'
           /usr/bin/python3 -B -m unittest discover -s tools -p 'test_cloud*.py'
+      - name: Read-only provider reports
+        if: github.event_name != 'schedule'
+        env:
+          CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+          CHESS_ACCOUNT_EMAIL: ${{ secrets.CHESS_ACCOUNT_EMAIL }}
+          PINTEREST_BOARD_ID: ${{ vars.PINTEREST_BOARD_ID }}
+        run: /usr/bin/python3 -B tools/check_connections.py
+        continue-on-error: true
       - name: Check publishing connections and destination identities
+        if: github.event_name != 'schedule'
         env:
           CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
@@ -36,40 +50,94 @@ jobs:
           PINTEREST_BOARD_ID: ${{ vars.PINTEREST_BOARD_ID }}
         run: /usr/bin/python3 -B tools/cloud_check.py
 
-  intake:
+  probe:
     needs: verify
-    if: github.event_name == 'push' && github.run_attempt == '1'
+    if: github.run_attempt == '1' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
     permissions:
       contents: write
+    concurrency:
+      group: chess-probe
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Process a one-time request or validate an encrypted daily record
+      - name: Test encrypted transport without social credentials
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
-        run: /usr/bin/python3 -B tools/cloud_queue.py intake
+        run: /usr/bin/python3 -B tools/cloud_queue.py probe
 
-  release:
+  intake:
     needs: verify
-    if: github.event_name == 'schedule' && github.run_attempt == '1'
+    if: github.run_attempt == '1' && (github.event.schedule == '13,43 0-14 * * *' || github.event.schedule == '13 15 * * *')
     runs-on: ubuntu-latest
-    timeout-minutes: 34
+    timeout-minutes: 12
     permissions:
       contents: write
+    concurrency:
+      group: chess-intake
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Guard the date and claim each destination before posting
+      - name: Validate the daily hand-off and schedule exact-time deliveries
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
-          CHESS_ACCOUNT_EMAIL: ${{ secrets.CHESS_ACCOUNT_EMAIL }}
           META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+          CHESS_ACCOUNT_EMAIL: ${{ secrets.CHESS_ACCOUNT_EMAIL }}
+          PINTEREST_BOARD_ID: ${{ vars.PINTEREST_BOARD_ID }}
+        run: /usr/bin/python3 -B tools/cloud_queue.py intake
+
+  release:
+    needs: verify
+    if: github.run_attempt == '1' && github.event.schedule == '8,36,51 15 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 62
+    permissions:
+      contents: write
+    concurrency:
+      group: chess-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Guard the Istanbul clock and publish the prepared Instagram Reel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+          CHESS_ACCOUNT_EMAIL: ${{ secrets.CHESS_ACCOUNT_EMAIL }}
           PINTEREST_BOARD_ID: ${{ vars.PINTEREST_BOARD_ID }}
         run: /usr/bin/python3 -B tools/cloud_queue.py release
+
+  audit:
+    needs: verify
+    if: github.run_attempt == '1' && github.event.schedule == '9,38 16 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    concurrency:
+      group: chess-audit
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Record per-channel publication evidence without resubmission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+          CHESS_ACCOUNT_EMAIL: ${{ secrets.CHESS_ACCOUNT_EMAIL }}
+          PINTEREST_BOARD_ID: ${{ vars.PINTEREST_BOARD_ID }}
+        run: /usr/bin/python3 -B tools/cloud_queue.py audit
